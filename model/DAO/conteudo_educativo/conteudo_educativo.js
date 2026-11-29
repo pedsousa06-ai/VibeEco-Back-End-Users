@@ -4,6 +4,9 @@ const knexConfig = require("../../database_config_knex/knex_file.js")
 
 const knexConex = knex(knexConfig.development)
 
+// Concluir um conteúdo também marca o dia de hoje na ofensiva
+const { registrarOfensivaHoje } = require("../ofensiva/ofensiva.js")
+
 // Buscar conteúdo educativo pelo ID e registrar acesso do usuário
 const selectConteudoEducativoById = async function (id, idUsuario) {
     try {
@@ -51,10 +54,29 @@ const selectConteudoEducativoById = async function (id, idUsuario) {
                     ), 0) AS concluido
                 `, [idUsuario])
             )
+            .select(
+                knexConex.raw(`
+                    EXISTS (
+                        SELECT 1
+                        FROM tbl_usuario_conteudo_educativo uce2
+                        WHERE uce2.id_conteudo_educativo = ce.id
+                        AND uce2.id_usuario = ?
+                    ) AS iniciado
+                `, [idUsuario])
+            )
             .where("ce.id", id)
             .first()
 
-        return result || false
+        if (!result) return false
+
+        // Arquivos anexados ao conteúdo (PDF, imagens, links...)
+        const anexos = await knexConex("tbl_conteudo_educativo_anexo as cea")
+            .innerJoin("tbl_anexo as a", "a.id", "cea.id_anexo")
+            .select("a.id as id_anexo", "a.nome as nome_anexo", "a.endereco_url")
+            .where("cea.id_conteudo_educativo", id)
+            .orderBy("a.id", "asc")
+
+        return { ...result, anexos }
 
     } catch (error) {
         console.log("Erro ao buscar conteúdo educativo:", error)
@@ -69,7 +91,7 @@ const concluirConteudoEducativo = async function (
     tempoAcesso
 ) {
     try {
-        return await knexConex.transaction(async function (trx) {
+        const resultado = await knexConex.transaction(async function (trx) {
 
             // Verificar se o conteúdo existe
             const conteudo = await trx("tbl_conteudo_educativo")
@@ -152,6 +174,11 @@ const concluirConteudoEducativo = async function (
             }
         })
 
+        // Só conta para a ofensiva quando a leitura acabou de ser concluída
+        if (resultado && !resultado.jaConcluido) await registrarOfensivaHoje(idUsuario)
+
+        return resultado
+
     } catch (error) {
         console.log("Erro ao concluir conteúdo educativo:", error)
         return false
@@ -190,6 +217,16 @@ const selectTodosConteudosEducativos = async function (idUsuario) {
                         AND uce.id_usuario = ?
                         LIMIT 1
                     ), 0) AS concluido
+                `, [idUsuario])
+            )
+            .select(
+                knexConex.raw(`
+                    EXISTS (
+                        SELECT 1
+                        FROM tbl_usuario_conteudo_educativo uce2
+                        WHERE uce2.id_conteudo_educativo = ce.id
+                        AND uce2.id_usuario = ?
+                    ) AS iniciado
                 `, [idUsuario])
             )
             .orderBy("ce.id", "asc")

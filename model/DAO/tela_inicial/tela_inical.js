@@ -94,7 +94,11 @@ const selectConteudosRecomendadosByIdUsuario = async function(id){
                     LIMIT 1
                 ), 'Geral') AS categoria,
                 0 AS status,
-                0 AS concluido
+                0 AS concluido,
+                EXISTS (
+                    SELECT 1 FROM tbl_usuario_conteudo_educativo uv
+                    WHERE uv.id_conteudo_educativo = c.id AND uv.id_usuario = ?
+                ) AS iniciado
             FROM tbl_conteudo_educativo c
             WHERE NOT EXISTS (
                 SELECT 1 FROM tbl_usuario_conteudo_educativo uc
@@ -102,10 +106,24 @@ const selectConteudosRecomendadosByIdUsuario = async function(id){
                   AND uc.id_usuario = ?
                   AND uc.concluido = 1
             )
-            ORDER BY c.id DESC
+            ORDER BY
+                iniciado DESC,   -- 1º: o que o usuário já começou e não terminou
+                (                -- 2º: categorias dos conteúdos que ele já concluiu
+                    SELECT COUNT(*)
+                    FROM tbl_conteudo_educativo_categoria cc1
+                    WHERE cc1.id_conteudo_educativo = c.id
+                      AND cc1.id_categoria IN (
+                          SELECT cc2.id_categoria
+                          FROM tbl_conteudo_educativo_categoria cc2
+                          INNER JOIN tbl_usuario_conteudo_educativo ud
+                                  ON ud.id_conteudo_educativo = cc2.id_conteudo_educativo
+                          WHERE ud.id_usuario = ? AND ud.concluido = 1
+                      )
+                ) DESC,
+                c.id DESC        -- 3º: os mais novos
             LIMIT 10
         `
-        let result = await knexConex.raw(sql, [id, id])
+        let result = await knexConex.raw(sql, [id, id, id, id])
         if(Array.isArray(result)){
             return result[0]
         }else{
