@@ -64,6 +64,12 @@ const selectConteudoEducativoById = async function (id, idUsuario) {
                     ) AS iniciado
                 `, [idUsuario])
             )
+            .select(
+                knexConex.raw(`
+                    (SELECT COUNT(*) FROM tbl_conteudo_educativo_anexo cea0
+                      WHERE cea0.id_conteudo_educativo = ce.id) AS qtde_anexos
+                `)
+            )
             .where("ce.id", id)
             .first()
 
@@ -228,6 +234,12 @@ const selectTodosConteudosEducativos = async function (idUsuario) {
                         AND uce2.id_usuario = ?
                     ) AS iniciado
                 `, [idUsuario])
+            )
+            .select(
+                knexConex.raw(`
+                    (SELECT COUNT(*) FROM tbl_conteudo_educativo_anexo cea0
+                      WHERE cea0.id_conteudo_educativo = ce.id) AS qtde_anexos
+                `)
             )
             .orderBy("ce.id", "asc")
 
