@@ -163,9 +163,12 @@ const alterarStatusUsuarioDesafio = async function(id, novoStatus){
                 return { erro: 'DESAFIO_NAO_ESTA_EM_ANDAMENTO' }
 
             let [desafios] = await trx.raw(
-                `select super_coins, (data_termino is not null and data_termino < curdate()) as encerrado
-                   from tbl_desafio
-                  where id = ?`,
+                `select d.super_coins, d.meta_participantes,
+                        (d.data_termino is not null and d.data_termino < curdate()) as encerrado,
+                        (t.nome = 'Coletivo') as coletivo
+                   from tbl_desafio d
+                   left join tbl_tipo_desafio t on t.id = d.id_tipo_desafio
+                  where d.id = ?`,
                 [vinculo.id_desafio]
             )
 
@@ -175,6 +178,80 @@ const alterarStatusUsuarioDesafio = async function(id, novoStatus){
                 return { erro: 'DESAFIO_ENCERRADO' }
 
             let concluindo  = novoStatus === 'CONCLUIDO'
+
+            //Desafio COLETIVO: o usuário terminou a parte dele, mas a recompensa só sai quando a meta do grupo for batida.
+            //Até lá ele fica EM_ANDAMENTO com progresso 100 ("aguardando os demais") e não recebe nada.
+            if(concluindo && Number(desafio.coletivo)){
+
+                await trx.raw(
+                    `update tbl_usuario_desafio
+                        set progresso = 100, data_conclusao = now()
+                      where id = ?`,
+                    [vinculo.id]
+                )
+
+                //Quantos já terminaram a parte deles e quantos são necessários
+                let [[contagem]] = await trx.raw(
+                    `select
+                        sum(status = 'CONCLUIDO' or (status = 'EM_ANDAMENTO' and progresso >= 100)) as terminaram,
+                        sum(status <> 'ABANDONADO') as participantes
+                       from tbl_usuario_desafio
+                      where id_desafio = ?`,
+                    [vinculo.id_desafio]
+                )
+
+                let terminaram    = Number(contagem.terminaram) || 0
+                let participantes = Number(contagem.participantes) || 0
+                let meta          = Number(desafio.meta_participantes) > 0 ? Number(desafio.meta_participantes) : participantes
+
+                //Sem meta definida, só vale quando TODOS os participantes terminaram
+                if(terminaram < meta){
+                    return {
+                        id:             vinculo.id,
+                        id_usuario:     vinculo.id_usuario,
+                        id_desafio:     vinculo.id_desafio,
+                        status:         'EM_ANDAMENTO',
+                        progresso:      100,
+                        aguardando:     true,
+                        terminaram:     terminaram,
+                        meta:           meta,
+                        coins_ganhos:   0
+                    }
+                }
+
+                //Meta batida: conclui e paga todos que estavam aguardando (inclusive quem acabou de terminar), uma única vez
+                let coinsDesafio = Number(desafio.super_coins) || 0
+
+                let [aguardando] = await trx.raw(
+                    `select id, id_usuario
+                       from tbl_usuario_desafio
+                      where id_desafio = ? and status = 'EM_ANDAMENTO' and progresso >= 100
+                        for update`,
+                    [vinculo.id_desafio]
+                )
+
+                for(let item of aguardando){
+                    await trx.raw(
+                        `update tbl_usuario_desafio set status = 'CONCLUIDO', progresso = 100 where id = ?`,
+                        [item.id]
+                    )
+                    await trx.raw(
+                        `update tbl_usuario set coins = coalesce(coins, 0) + ? where id = ?`,
+                        [coinsDesafio, item.id_usuario]
+                    )
+                }
+
+                return {
+                    id:             vinculo.id,
+                    id_usuario:     vinculo.id_usuario,
+                    id_desafio:     vinculo.id_desafio,
+                    status:         'CONCLUIDO',
+                    progresso:      100,
+                    aguardando:     false,
+                    coins_ganhos:   coinsDesafio
+                }
+            }
+
             let progresso   = concluindo ? 100 : 0
 
             //O trecho do SQL abaixo vem de uma constante deste arquivo (nunca do usuário)

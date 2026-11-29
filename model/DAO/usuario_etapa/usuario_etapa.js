@@ -15,6 +15,9 @@ const knexConfig = require('../../database_config_knex/knex_file.js')
 //Criar a conexão com o BD Mysql
 const knexConex = knex(knexConfig.development)
 
+//Concluir etapa também marca o dia de hoje na ofensiva
+const { registrarOfensivaHoje } = require('../ofensiva/ofensiva.js')
+
 //Conclui a etapa chamando a procedure (insere, atualiza progresso, XP e coins)
 const concluirEtapa = async function(idUsuario, idEtapa){
     try {
@@ -23,6 +26,7 @@ const concluirEtapa = async function(idUsuario, idEtapa){
         let result = await knexConex.raw(sql)
 
         if(Array.isArray(result) && Array.isArray(result[0])){
+            await registrarOfensivaHoje(idUsuario)
             return result[0][0]
         }else{
             return false
